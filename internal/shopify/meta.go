@@ -81,9 +81,12 @@ func (c *Client) getJSON(ctx context.Context, u string, v any) error {
 // its default currency is the market's), check first (it ships there in
 // another default currency, and may still present the market's currency
 // through Shopify Markets: see PresentedCurrency), or skipped with a reason.
+// A market that reads only local stores skips every store based elsewhere.
 func MarketsFor(meta Meta, markets []market.Market) (read, check []market.Market, skipped []string) {
 	for _, m := range markets {
 		switch {
+		case m.LocalOnly && meta.Country != m.Country:
+			skipped = append(skipped, fmt.Sprintf("%s: reads only stores based in %s", m.Key, m.Country))
 		case !slices.Contains(meta.ShipsTo, m.Country):
 			skipped = append(skipped, fmt.Sprintf("%s: does not ship to %s", m.Key, m.Country))
 		case meta.Currency != m.Currency:

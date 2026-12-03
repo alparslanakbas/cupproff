@@ -45,6 +45,22 @@ func TestMarketsForSortsByShippingAndCurrency(t *testing.T) {
 	}
 }
 
+// Türkiye reads only stores based there: a foreign store that ships there
+// is skipped without a request, a Turkish one is read.
+func TestALocalOnlyMarketReadsOnlyStoresBasedThere(t *testing.T) {
+	if !market.TR.LocalOnly {
+		t.Fatal("the Türkiye market must read only stores based in Türkiye")
+	}
+	read, check, skipped := MarketsFor(Meta{Country: "GB", Currency: "GBP", ShipsTo: []string{"GB", "TR"}}, []market.Market{market.TR})
+	if len(read)+len(check) != 0 || len(skipped) != 1 {
+		t.Errorf("foreign store: read %v check %v skipped %v, want it skipped", read, check, skipped)
+	}
+	read, _, _ = MarketsFor(Meta{Country: "TR", Currency: "TRY", ShipsTo: []string{"TR"}}, []market.Market{market.TR})
+	if len(read) != 1 {
+		t.Errorf("Turkish store: read %v, want en-tr", read)
+	}
+}
+
 // The presented currency comes from the home page asked for the market's
 // country and currency; a page without Shopify.currency is an error, never
 // a guess.

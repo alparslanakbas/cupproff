@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -193,7 +194,10 @@ func runScrape(ctx context.Context, log *slog.Logger, args []string) error {
 		Only:        splitList(*only),
 		ExtraTokens: extraTokens,
 	}
-	failed, err := runner.Run(ctx, market.All)
+	// Pending markets are read too: their pages stay off the site (routes,
+	// links and the sitemap come from market.All), but their prices build up
+	// a history before the market opens.
+	failed, err := runner.Run(ctx, slices.Concat(market.All, market.Pending))
 	if err != nil {
 		return err
 	}

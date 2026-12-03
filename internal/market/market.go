@@ -36,6 +36,9 @@ type Market struct {
 	Hint string
 	// Variants are the market's pages in other languages than English.
 	Variants []Variant
+	// LocalOnly reads only stores based in the market's country (meta.json
+	// "country"), however many others ship there.
+	LocalOnly bool
 }
 
 // US is the first market.
@@ -71,12 +74,18 @@ var EU = Market{Key: "en-eu", Code: "en-eu", Lang: "en", Country: "DE", Currency
 	}}
 
 // TR is Türkiye, in English and Turkish, priced in lira for a buyer there.
-// Its first stores (Petra, Montag, Federal and Coffee Sapiens, 8 Nov 2026)
-// are Shopify stores, read only once our crawler's registration with Shopify
-// is approved, so the market waits in Pending until it has prices.
+// Its stores are Turkish roasters (Petra, Montag, Federal and Coffee Sapiens,
+// added 3 Dec 2026). It waits in Pending while the site's search visibility
+// recovers; the scraper reads it meanwhile, so its prices have a history
+// when it opens.
+//
+// LocalOnly: 48 of the 101 other stores ship to Türkiye (3 Dec 2026), but
+// their lira prices would be conversions of a foreign price, before customs
+// and shipping from abroad, and every one of them would add store requests.
 var TR = Market{Key: "en-tr", Code: "en-tr", Lang: "en-TR", Country: "TR", Currency: "TRY", Name: "Türkiye", Short: "TR",
 	Hreflangs: []string{"en-TR"},
-	Variants:  []Variant{{Lang: "tr", Hreflangs: []string{"tr-TR"}}}}
+	Variants:  []Variant{{Lang: "tr", Hreflangs: []string{"tr-TR"}}},
+	LocalOnly: true}
 
 // All lists the live markets, in the order the region selector shows them.
 var All = []Market{US, UK, EU}
