@@ -219,6 +219,13 @@ func refreshSummaries(ctx context.Context, log *slog.Logger, q *db.Queries) erro
 		return fmt.Errorf("refresh summaries: %w", err)
 	}
 	log.Info("summaries refreshed", "offers", n, "took", time.Since(start).Round(time.Millisecond))
+	// A coffee whose price has just moved for the first time gets its pages
+	// indexed (see the web package's productIndexed).
+	moved, err := q.RefreshCoffeeMoved(ctx)
+	if err != nil {
+		return fmt.Errorf("refresh moved prices: %w", err)
+	}
+	log.Info("price moved for the first time", "coffees", moved)
 	return nil
 }
 

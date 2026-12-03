@@ -747,7 +747,7 @@ func (s *Server) productPage(w http.ResponseWriter, r *http.Request, k kind) {
 		Description: i18n.T(lang, "product.desc", "title", c.Title, "roaster", c.RoasterName),
 		Canonical:   url,
 		JSONLD:      string(ldJSON),
-		NoIndex:     !inStockRecently || !indexedVersion(m),
+		NoIndex:     !productIndexed(m, c.PriceMoved, inStockRecently),
 		Nav:         nav(m, k.name),
 	}
 	// The same coffee's page in the other markets where it is sold now; the
@@ -762,7 +762,6 @@ func (s *Server) productPage(w http.ResponseWriter, r *http.Request, k kind) {
 		paths[code] = "/" + code + "/" + k.segment + "/" + c.Slug
 	}
 	p = s.inMarkets(p, m, k, paths, paths[market.US.Key])
-	p.Alternates = indexedAlternates(p.Alternates)
 	view.Ref = m.Key + "/" + k.segment + "/" + c.Slug
 	watched, compared := picks(r.Context())
 	view.Watched, view.Compared = watched[view.Ref], slices.Contains(compared, view.Ref)
@@ -805,56 +804,101 @@ func (s *Server) robots(w http.ResponseWriter, r *http.Request) {
 		"Disallow: /*/watchlist\nDisallow: /*/compare\n\nSitemap: %s/sitemap.xml\n", s.SiteURL)
 }
 
-// indexedVersion tells whether a market version's product pages are indexed:
-// only the English ones (24 Nov). The translated product pages repeated
-// thousands of rows with only the interface translated: 9,528 of the
-// sitemap's 17,215 addresses. Google first read them on 9 Nov, mostly the
-// Portuguese, Dutch and Spanish ones, and on 12 Nov the site's impressions
-// fell from ~450 a day to 18, the pattern of WheyProof's drop after its
-// product pairs (25 Oct). Visitors keep the translated pages and the language
-// button; the market's home, lists, categories, brands, guides and tools stay
-// indexed in every language, the local pages a searcher lands on.
+// indexedVersion tells whether a market version's pages are indexed: only the
+// English ones. The product pages among the translated ones left the index on
+// 24 Nov, every other translated page on 4 Dec (see views.Indexed, which the
+// layout applies to every page); this is the same rule for the sitemaps.
 func indexedVersion(m market.Market) bool { return m.Language() == "en" }
 
-// indexedAlternates keeps the hreflang alternates of a product page that are
-// indexed: its English versions and x-default. Naming pages that ask not to be
-// indexed as alternates would contradict them.
-func indexedAlternates(alts []views.Alternate) []views.Alternate {
-	var out []views.Alternate
-	for _, a := range alts {
-		if a.Lang == "x-default" || a.Lang == "en" || strings.HasPrefix(a.Lang, "en-") {
-			out = append(out, a)
-		}
-	}
-	return out
+// productIndexed tells whether a product page asks to be indexed: in stock
+// within the last 30 days (decision K10), in English, and its price has moved
+// in the store's own currency (4 Dec 2026). A page whose history is a flat
+// line repeats the store's own page; on 11 Nov, the day before the site's
+// impressions fell to near zero, that was 99% of them (migration 00015).
+// The page stays for visitors and joins the index once its price moves.
+func productIndexed(m market.Market, moved, inStockRecently bool) bool {
+	return inStockRecently && indexedVersion(m) && moved
 }
 
-// noindexSitemap lists the translated product pages that turned noindex on 24
-// Nov, dated that day. Google drops a noindex page only after fetching it
-// again, and since the 12 Nov drop it reads 40-130 of the site's pages a day:
-// on its own it would take months to see these. Temporary, the sister site's
-// way (WheyProof b3a174c): submitted to Search Console alone, not named in
-// robots.txt or /sitemap.xml. Remove it once the pages have left the index.
+// sitePages are the pages without a market, in English; views.LocalPath
+// gives their other languages.
+func sitePages() []string {
+	pages := []string{"/guides/", "/guides/coffee-and-health", "/guides/coffee-history", "/calculators/",
+		"/which-coffee", "/black-friday", "/cheapest-coffee"}
+	for _, c := range calculatorList {
+		pages = append(pages, "/calculators/"+c.slug)
+	}
+	for _, slug := range infoOrder {
+		pages = append(pages, "/"+slug)
+	}
+	return pages
+}
+
+// noindexSitemap lists the pages that turned noindex, dated the day they did:
+// the translated product pages (24 Nov), then the other translated pages and
+// the English product pages whose price hasn't moved (4 Dec). Google drops a
+// noindex page only after fetching it again, and since the 12 Nov drop it
+// reads 40-130 of the site's pages a day: on its own it would take months to
+// see these. Temporary, the sister site's way (WheyProof b3a174c): submitted
+// to Search Console alone, not named in robots.txt or /sitemap.xml. Remove it
+// once the pages have left the index.
 func (s *Server) noindexSitemap(w http.ResponseWriter, r *http.Request) {
+	const translated, flat = "2026-11-24", "2026-12-04"
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n" + `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` + "\n")
+	url := func(path, lastmod string) {
+		fmt.Fprintf(&b, "<url><loc>%s%s</loc><lastmod>%s</lastmod></url>\n", s.SiteURL, path, lastmod)
+	}
 	segment := map[string]string{}
 	for _, k := range kinds {
 		segment[k.name] = k.segment
 	}
 	for _, m := range market.All {
-		rows, err := s.Q.SitemapCoffees(r.Context(), m.Key)
+		brands, err := s.Q.ListBrands(r.Context(), m.Key)
 		if err != nil {
 			s.fail(w, r, err)
 			return
 		}
+		var flatRows, movedRows []db.SitemapCoffeesRow
+		for _, moved := range []bool{false, true} {
+			rows, err := s.Q.SitemapCoffees(r.Context(), db.SitemapCoffeesParams{Market: m.Key, Moved: moved})
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			if moved {
+				movedRows = rows
+			} else {
+				flatRows = rows
+			}
+		}
 		for _, v := range m.Versions() {
 			if indexedVersion(v) {
+				for _, c := range flatRows {
+					url("/"+v.Code+"/"+segment[c.Kind]+"/"+c.Slug, flat)
+				}
 				continue
 			}
-			for _, c := range rows {
-				fmt.Fprintf(&b, "<url><loc>%s/%s/%s/%s</loc><lastmod>2026-11-24</lastmod></url>\n",
-					s.SiteURL, v.Code, segment[c.Kind], c.Slug)
+			for _, c := range slices.Concat(flatRows, movedRows) {
+				url("/"+v.Code+"/"+segment[c.Kind]+"/"+c.Slug, translated)
+			}
+			for _, k := range kinds {
+				url("/"+v.Code+"/"+k.listPath, flat)
+				for _, c := range k.categories {
+					url("/"+v.Code+"/"+k.listPath+"?cat="+c.slug, flat)
+				}
+			}
+			url("/"+v.Code+"/brands/", flat)
+			url("/"+v.Code+"/categories/", flat)
+			for _, br := range brands {
+				url("/"+v.Code+"/brands/"+br.Slug, flat)
+			}
+		}
+	}
+	for _, g := range sitePages() {
+		if views.IsLocalPage(g) {
+			for _, lang := range market.Languages() {
+				url(views.LocalPath(lang, g), flat)
 			}
 		}
 	}
@@ -876,13 +920,17 @@ func (s *Server) sitemap(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, err)
 			return
 		}
-		rows, err := s.Q.SitemapCoffees(r.Context(), m.Key)
+		rows, err := s.Q.SitemapCoffees(r.Context(), db.SitemapCoffeesParams{Market: m.Key, Moved: true})
 		if err != nil {
 			s.fail(w, r, err)
 			return
 		}
-		// Every language version of a market has all of its pages.
+		// Only the indexed pages: the English version of each market, and of
+		// its product pages those whose price has moved (productIndexed).
 		for _, v := range m.Versions() {
+			if !indexedVersion(v) {
+				continue
+			}
 			for _, k := range kinds {
 				fmt.Fprintf(&b, "<url><loc>%s/%s/%s</loc></url>\n", s.SiteURL, v.Code, k.listPath)
 			}
@@ -897,33 +945,15 @@ func (s *Server) sitemap(w http.ResponseWriter, r *http.Request) {
 			for _, br := range brands {
 				fmt.Fprintf(&b, "<url><loc>%s/%s/brands/%s</loc></url>\n", s.SiteURL, v.Code, br.Slug)
 			}
-			// Product pages only in English: the translated ones are noindex
-			// (see indexedVersion).
-			if !indexedVersion(v) {
-				continue
-			}
 			for _, c := range rows {
 				fmt.Fprintf(&b, "<url><loc>%s/%s/%s/%s</loc><lastmod>%s</lastmod></url>\n",
 					s.SiteURL, v.Code, segment[c.Kind], c.Slug, c.LastSeen.Time.UTC().Format("2006-01-02"))
 			}
 		}
 	}
-	pages := []string{"/guides/", "/guides/coffee-and-health", "/guides/coffee-history", "/calculators/",
-		"/which-coffee", "/black-friday", "/cheapest-coffee"}
-	for _, c := range calculatorList {
-		pages = append(pages, "/calculators/"+c.slug)
-	}
-	for _, slug := range infoOrder {
-		pages = append(pages, "/"+slug)
-	}
-	for _, g := range pages {
+	// In English only: their translations are noindex (views.Indexed).
+	for _, g := range sitePages() {
 		fmt.Fprintf(&b, "<url><loc>%s%s</loc></url>\n", s.SiteURL, g)
-		// The page in each of the site's other languages, where it has them.
-		if views.IsLocalPage(g) {
-			for _, lang := range market.Languages() {
-				fmt.Fprintf(&b, "<url><loc>%s%s</loc></url>\n", s.SiteURL, views.LocalPath(lang, g))
-			}
-		}
 	}
 	b.WriteString("</urlset>\n")
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")

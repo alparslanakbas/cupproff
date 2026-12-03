@@ -122,16 +122,18 @@ templ Layout(p Page, hero templ.Component) {
 			if p.Description != "" {
 				<meta name="description" content={ p.Description }/>
 			}
-			if p.NoIndex {
-				<meta name="robots" content="noindex"/>
-			} else {
+			if Indexed(p) {
 				<meta name="robots" content="max-image-preview:large"/>
+			} else {
+				<meta name="robots" content="noindex"/>
 			}
 			if p.Canonical != "" {
 				<link rel="canonical" href={ templ.SafeURL(p.Canonical) }/>
 			}
-			for _, a := range p.Alternates {
-				<link rel="alternate" hreflang={ a.Lang } href={ templ.SafeURL(a.URL) }/>
+			if Indexed(p) {
+				for _, a := range EnglishAlternates(p.Alternates) {
+					<link rel="alternate" hreflang={ a.Lang } href={ templ.SafeURL(a.URL) }/>
+				}
 			}
 			<meta name="color-scheme" content="dark light"/>
 			<meta name="theme-color" content="#0F0B08"/>

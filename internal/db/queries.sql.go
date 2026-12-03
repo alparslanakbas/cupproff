@@ -13,7 +13,8 @@ import (
 
 const coffeeBySlug = `-- name: CoffeeBySlug :one
 SELECT c.id, c.slug, c.title, c.product_type, c.image_url, c.handle,
-       r.name AS roaster_name, r.base_url AS roaster_url, r.kind, r.currency AS store_currency
+       r.name AS roaster_name, r.base_url AS roaster_url, r.kind, r.currency AS store_currency,
+       c.price_moved
 FROM coffees c
 JOIN roasters r ON r.id = c.roaster_id
 WHERE c.slug = $1
@@ -30,6 +31,7 @@ type CoffeeBySlugRow struct {
 	RoasterUrl    string
 	Kind          string
 	StoreCurrency *string
+	PriceMoved    bool
 }
 
 func (q *Queries) CoffeeBySlug(ctx context.Context, slug string) (CoffeeBySlugRow, error) {
@@ -46,6 +48,7 @@ func (q *Queries) CoffeeBySlug(ctx context.Context, slug string) (CoffeeBySlugRo
 		&i.RoasterUrl,
 		&i.Kind,
 		&i.StoreCurrency,
+		&i.PriceMoved,
 	)
 	return i, err
 }
@@ -462,6 +465,29 @@ func (q *Queries) PriceHistory(ctx context.Context, offerIds []int64) ([]PriceHi
 	return items, nil
 }
 
+const refreshCoffeeMoved = `-- name: RefreshCoffeeMoved :execrows
+UPDATE coffees c SET price_moved = true
+WHERE NOT c.price_moved AND EXISTS (
+    SELECT 1
+    FROM offers o
+    JOIN roasters r ON r.id = c.roaster_id
+    WHERE o.coffee_id = c.id AND o.currency = r.currency
+      AND (SELECT count(DISTINCT p.price_minor) FROM price_points p WHERE p.offer_id = o.id) > 1)
+`
+
+// A coffee's price has moved once one of its offers in the store's own
+// currency has had two prices; a converted price follows the exchange rate
+// every day, so it doesn't count. Only such coffees have indexed pages
+// (4 Dec 2026, see the web package's productIndexed). A history doesn't
+// un-move, so only unmoved coffees are looked at. Run after every scrape.
+func (q *Queries) RefreshCoffeeMoved(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, refreshCoffeeMoved)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const refreshOfferSummaries = `-- name: RefreshOfferSummaries :execrows
 WITH o AS (
     SELECT f.id, f.coffee_id, f.weight_grams, f.currency, r.currency AS store_currency
@@ -682,10 +708,15 @@ FROM coffees c
 JOIN roasters r ON r.id = c.roaster_id
 JOIN offers o ON o.coffee_id = c.id AND o.market = $1 AND o.last_seen_at > now() - interval '48 hours'
 JOIN offer_summaries s ON s.offer_id = o.id
-WHERE s.last_available > now() - interval '30 days'
+WHERE s.last_available > now() - interval '30 days' AND c.price_moved = $2
 GROUP BY c.slug, r.kind
 ORDER BY r.kind, c.slug
 `
+
+type SitemapCoffeesParams struct {
+	Market string
+	Moved  bool
+}
 
 type SitemapCoffeesRow struct {
 	Slug     string
@@ -695,9 +726,11 @@ type SitemapCoffeesRow struct {
 
 // A finished lot leaves the sitemap 30 days after it was last in stock
 // (design decision K10); its page stays, with noindex, for anyone who
-// bookmarked it, and comes back if the roaster restocks it.
-func (q *Queries) SitemapCoffees(ctx context.Context, market string) ([]SitemapCoffeesRow, error) {
-	rows, err := q.db.Query(ctx, sitemapCoffees, market)
+// bookmarked it, and comes back if the roaster restocks it. moved picks the
+// coffees whose price has moved (the sitemap) or the others (the temporary
+// list of pages that turned noindex).
+func (q *Queries) SitemapCoffees(ctx context.Context, arg SitemapCoffeesParams) ([]SitemapCoffeesRow, error) {
+	rows, err := q.db.Query(ctx, sitemapCoffees, arg.Market, arg.Moved)
 	if err != nil {
 		return nil, err
 	}

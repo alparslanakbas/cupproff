@@ -18,6 +18,7 @@ type Coffee struct {
 	ImageUrl    *string
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
+	PriceMoved  bool
 }
 
 type Offer struct {

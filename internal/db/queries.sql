@@ -106,7 +106,8 @@ WHERE o.market = @market AND o.last_seen_at > now() - interval '48 hours' AND s.
 
 -- name: CoffeeBySlug :one
 SELECT c.id, c.slug, c.title, c.product_type, c.image_url, c.handle,
-       r.name AS roaster_name, r.base_url AS roaster_url, r.kind, r.currency AS store_currency
+       r.name AS roaster_name, r.base_url AS roaster_url, r.kind, r.currency AS store_currency,
+       c.price_moved
 FROM coffees c
 JOIN roasters r ON r.id = c.roaster_id
 WHERE c.slug = $1;
@@ -243,16 +244,32 @@ SET latest_price = EXCLUDED.latest_price,
     own_price = EXCLUDED.own_price,
     refreshed_at = EXCLUDED.refreshed_at;
 
+-- A coffee's price has moved once one of its offers in the store's own
+-- currency has had two prices; a converted price follows the exchange rate
+-- every day, so it doesn't count. Only such coffees have indexed pages
+-- (4 Dec 2026, see the web package's productIndexed). A history doesn't
+-- un-move, so only unmoved coffees are looked at. Run after every scrape.
+-- name: RefreshCoffeeMoved :execrows
+UPDATE coffees c SET price_moved = true
+WHERE NOT c.price_moved AND EXISTS (
+    SELECT 1
+    FROM offers o
+    JOIN roasters r ON r.id = c.roaster_id
+    WHERE o.coffee_id = c.id AND o.currency = r.currency
+      AND (SELECT count(DISTINCT p.price_minor) FROM price_points p WHERE p.offer_id = o.id) > 1);
+
 -- A finished lot leaves the sitemap 30 days after it was last in stock
 -- (design decision K10); its page stays, with noindex, for anyone who
--- bookmarked it, and comes back if the roaster restocks it.
+-- bookmarked it, and comes back if the roaster restocks it. moved picks the
+-- coffees whose price has moved (the sitemap) or the others (the temporary
+-- list of pages that turned noindex).
 -- name: SitemapCoffees :many
 SELECT c.slug, r.kind, max(o.last_seen_at)::timestamptz AS last_seen
 FROM coffees c
 JOIN roasters r ON r.id = c.roaster_id
-JOIN offers o ON o.coffee_id = c.id AND o.market = $1 AND o.last_seen_at > now() - interval '48 hours'
+JOIN offers o ON o.coffee_id = c.id AND o.market = @market AND o.last_seen_at > now() - interval '48 hours'
 JOIN offer_summaries s ON s.offer_id = o.id
-WHERE s.last_available > now() - interval '30 days'
+WHERE s.last_available > now() - interval '30 days' AND c.price_moved = @moved
 GROUP BY c.slug, r.kind
 ORDER BY r.kind, c.slug;
 
