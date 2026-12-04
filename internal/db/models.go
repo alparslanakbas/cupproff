@@ -45,6 +45,7 @@ type OfferSummary struct {
 	LowestTracked   int64
 	LastAvailable   pgtype.Timestamptz
 	RefreshedAt     pgtype.Timestamptz
+	OwnPrice        string
 }
 
 type PricePoint struct {

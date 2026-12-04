@@ -327,8 +327,10 @@ SELECT r.id, r.slug, r.name, r.kind, r.country,
        count(DISTINCT c.id) AS coffees,
        count(DISTINCT c.id) FILTER (WHERE s.usual > s.latest_price AND s.own_price IN ('', 'dropped')) AS drops,
        count(DISTINCT c.id) FILTER (WHERE s.latest_compare_at IS NOT NULL) AS sales,
-       (array_agg(s.latest_price ORDER BY s.latest_price::numeric / o.weight_grams, o.id))[1] AS best_price,
-       (array_agg(o.weight_grams ORDER BY s.latest_price::numeric / o.weight_grams, o.id))[1] AS best_grams
+       -- The casts change nothing in Postgres (the columns are bigint and int);
+       -- they tell sqlc the types, which it can't infer through array_agg(...)[1].
+       (array_agg(s.latest_price ORDER BY s.latest_price::numeric / o.weight_grams, o.id))[1]::bigint AS best_price,
+       (array_agg(o.weight_grams ORDER BY s.latest_price::numeric / o.weight_grams, o.id))[1]::int AS best_grams
 FROM roasters r
 JOIN coffees c ON c.roaster_id = r.id
 JOIN offers o ON o.coffee_id = c.id AND o.market = @market AND o.last_seen_at > now() - interval '48 hours'

@@ -11,6 +11,71 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const brandBySlug = `-- name: BrandBySlug :one
+SELECT id, slug, name, base_url, kind, country, currency, ships_to
+FROM roasters
+WHERE slug = $1 AND active
+`
+
+type BrandBySlugRow struct {
+	ID       int64
+	Slug     string
+	Name     string
+	BaseUrl  string
+	Kind     string
+	Country  *string
+	Currency *string
+	ShipsTo  []string
+}
+
+// One store for its brand page: what /meta.json told us about it.
+func (q *Queries) BrandBySlug(ctx context.Context, slug string) (BrandBySlugRow, error) {
+	row := q.db.QueryRow(ctx, brandBySlug, slug)
+	var i BrandBySlugRow
+	err := row.Scan(
+		&i.ID,
+		&i.Slug,
+		&i.Name,
+		&i.BaseUrl,
+		&i.Kind,
+		&i.Country,
+		&i.Currency,
+		&i.ShipsTo,
+	)
+	return i, err
+}
+
+const brandMarkets = `-- name: BrandMarkets :many
+SELECT DISTINCT o.market
+FROM offers o
+JOIN coffees c ON c.id = o.coffee_id
+JOIN offer_summaries s ON s.offer_id = o.id
+WHERE c.roaster_id = $1 AND o.last_seen_at > now() - interval '48 hours' AND s.latest_available
+ORDER BY o.market
+`
+
+// The markets where a store has something in stock today: its brand page
+// exists there, so those pages point at each other (hreflang).
+func (q *Queries) BrandMarkets(ctx context.Context, roasterID int64) ([]string, error) {
+	rows, err := q.db.Query(ctx, brandMarkets, roasterID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var market string
+		if err := rows.Scan(&market); err != nil {
+			return nil, err
+		}
+		items = append(items, market)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const coffeeBySlug = `-- name: CoffeeBySlug :one
 SELECT c.id, c.slug, c.title, c.product_type, c.image_url, c.handle,
        r.name AS roaster_name, r.base_url AS roaster_url, r.kind, r.currency AS store_currency,
@@ -187,6 +252,73 @@ func (q *Queries) ListActiveRoasters(ctx context.Context) ([]ListActiveRoastersR
 	return items, nil
 }
 
+const listBrands = `-- name: ListBrands :many
+SELECT r.id, r.slug, r.name, r.kind, r.country,
+       count(DISTINCT c.id) AS coffees,
+       count(DISTINCT c.id) FILTER (WHERE s.usual > s.latest_price AND s.own_price IN ('', 'dropped')) AS drops,
+       count(DISTINCT c.id) FILTER (WHERE s.latest_compare_at IS NOT NULL) AS sales,
+       -- The casts change nothing in Postgres (the columns are bigint and int);
+       -- they tell sqlc the types, which it can't infer through array_agg(...)[1].
+       (array_agg(s.latest_price ORDER BY s.latest_price::numeric / o.weight_grams, o.id))[1]::bigint AS best_price,
+       (array_agg(o.weight_grams ORDER BY s.latest_price::numeric / o.weight_grams, o.id))[1]::int AS best_grams
+FROM roasters r
+JOIN coffees c ON c.roaster_id = r.id
+JOIN offers o ON o.coffee_id = c.id AND o.market = $1 AND o.last_seen_at > now() - interval '48 hours'
+JOIN offer_summaries s ON s.offer_id = o.id
+WHERE r.active AND s.latest_available
+GROUP BY r.id
+ORDER BY drops DESC, coffees DESC, r.name
+`
+
+type ListBrandsRow struct {
+	ID        int64
+	Slug      string
+	Name      string
+	Kind      string
+	Country   *string
+	Coffees   int64
+	Drops     int64
+	Sales     int64
+	BestPrice int64
+	BestGrams int32
+}
+
+// Every active store with something in stock in a market today, with what its
+// card shows: coffees in stock, real drops (the listing's rule, own price
+// included), store sales, and the offer with the lowest price per gram (its
+// price and weight, formatted like a listing row). Most real drops first,
+// then the biggest lists.
+func (q *Queries) ListBrands(ctx context.Context, market string) ([]ListBrandsRow, error) {
+	rows, err := q.db.Query(ctx, listBrands, market)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBrandsRow
+	for rows.Next() {
+		var i ListBrandsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Slug,
+			&i.Name,
+			&i.Kind,
+			&i.Country,
+			&i.Coffees,
+			&i.Drops,
+			&i.Sales,
+			&i.BestPrice,
+			&i.BestGrams,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCoffees = `-- name: ListCoffees :many
 SELECT x.slug, x.title, x.image_url, x.roaster_name, x.size_label, x.weight_grams, x.currency,
        x.price_minor, x.compare_at_minor, x.low30, x.usual, x.tracked_since, x.lowest_tracked, x.offer_id,
@@ -205,41 +337,43 @@ FROM (
     JOIN offer_summaries s ON s.offer_id = o.id
     WHERE s.latest_available AND r.kind = $2
       AND ($3::text = '' OR ($3 = 'drops' AND s.usual > s.latest_price AND s.own_price IN ('', 'dropped')) OR ($3 = 'sales' AND s.latest_compare_at IS NOT NULL))
-      AND ($6::bigint = 0 OR r.id = $6) AND ($7::text = '' OR c.title ~* $7)
-      AND ($8::text = '' OR c.title !~* $8)
-      AND ($9::text = '' OR (c.title || ' ' || r.name) ~* $9)
+      AND ($4::bigint = 0 OR r.id = $4) AND ($5::text = '' OR c.title ~* $5)
+      AND ($6::text = '' OR c.title !~* $6)
+      AND ($7::text = '' OR (c.title || ' ' || r.name) ~* $7)
     -- The size a row shows: a real drop first, then a store sale, then the
     -- smallest bag, so a coffee whose 1 kg bag dropped isn't listed by its
     -- unchanged 250 g bag and sorted among the full prices.
     ORDER BY c.id, (s.usual > s.latest_price AND s.own_price IN ('', 'dropped')) DESC, (s.latest_compare_at IS NOT NULL) DESC, o.weight_grams
 ) x
-ORDER BY CASE WHEN $10::text = 'price_asc' THEN x.price_minor END ASC,
-         CASE WHEN $10 = 'price_desc' THEN x.price_minor END DESC,
-         CASE WHEN $10 = 'unit_asc' THEN x.price_minor::float8 / NULLIF(x.weight_grams, 0) END ASC NULLS LAST,
-         CASE WHEN $10 = 'newest' THEN x.created_at END DESC,
-         CASE WHEN $10 = 'oldest' THEN x.created_at END ASC,
-         CASE WHEN $10 = 'name_asc' THEN x.title END ASC,
-         CASE WHEN $10 = 'name_desc' THEN x.title END DESC,
+ORDER BY CASE WHEN $8::text = 'price_asc' THEN x.price_minor END ASC,
+         CASE WHEN $8 = 'price_desc' THEN x.price_minor END DESC,
+         CASE WHEN $8 = 'unit_asc' THEN x.price_minor::float8 / NULLIF(x.weight_grams, 0) END ASC NULLS LAST,
+         CASE WHEN $8 = 'newest' THEN x.created_at END DESC,
+         CASE WHEN $8 = 'oldest' THEN x.created_at END ASC,
+         CASE WHEN $8 = 'name_asc' THEN x.title END ASC,
+         CASE WHEN $8 = 'name_desc' THEN x.title END DESC,
+         -- the store sales view: the store's own discount first, as the
+         -- sister sites order it
          CASE WHEN $3 = 'sales' AND x.compare_at_minor > x.price_minor THEN (x.compare_at_minor - x.price_minor) * 100 / x.compare_at_minor END DESC NULLS LAST,
          (x.usual > x.price_minor AND x.own_price IN ('', 'dropped')) DESC,
          (CASE WHEN x.usual > x.price_minor AND x.own_price IN ('', 'dropped') THEN (x.usual - x.price_minor) * 100 / x.usual ELSE 0 END) DESC,
          (x.compare_at_minor > x.price_minor) DESC NULLS LAST,
          (CASE WHEN x.compare_at_minor > x.price_minor THEN (x.compare_at_minor - x.price_minor) * 100 / x.compare_at_minor ELSE 0 END) DESC,
          x.roaster_name, x.title, x.slug
-LIMIT $5 OFFSET $4
+LIMIT $10 OFFSET $9
 `
 
 type ListCoffeesParams struct {
 	Market   string
 	Kind     string
 	Show     string
-	Skip     int32
-	PageSize int32
 	Roaster  int64
 	Title    string
 	TitleNot string
 	Search   string
 	Sort     string
+	Skip     int32
+	PageSize int32
 }
 
 type ListCoffeesRow struct {
@@ -271,24 +405,28 @@ type ListCoffeesRow struct {
 // 2026: SEY 9 of 669 coffees in stock, Onyx 167 of 527), and a listing of
 // sold-out coffees is useless to a buyer. Offers not seen for 48 hours are
 // stale and never shown. Verdict figures come from offer_summaries.
-// Real drops first, deepest first (the same arithmetic as pricing.DropPercent:
-// below the usual price, rounded down; never a converted price that only
-// followed the exchange rate), then grouped by store, like a café
-// menu lists its producers. @show narrows the list to real drops or to the
-// store's own sales (empty = everything); @roaster to one store (0 = all),
-// @title to titles matching a regular expression (empty = all).
+// @sort picks the order (the sister sites' choices); every order ends with
+// the default, "biggest drop": real drops first, deepest first (the same
+// arithmetic as pricing.DropPercent: below the usual price, rounded down;
+// never a converted price that only followed the exchange rate), then the
+// store's own sales, deepest first, then grouped by store, like a café menu
+// lists its producers. @show narrows the list to real drops or to the
+// store's own sales (empty = everything); @roaster to one store (0 = all);
+// @title and @title_not to titles that match and don't match a regular
+// expression (a category; empty = all); @search to products whose title and
+// store name match a regular expression.
 func (q *Queries) ListCoffees(ctx context.Context, arg ListCoffeesParams) ([]ListCoffeesRow, error) {
 	rows, err := q.db.Query(ctx, listCoffees,
 		arg.Market,
 		arg.Kind,
 		arg.Show,
-		arg.Skip,
-		arg.PageSize,
 		arg.Roaster,
 		arg.Title,
 		arg.TitleNot,
 		arg.Search,
 		arg.Sort,
+		arg.Skip,
+		arg.PageSize,
 	)
 	if err != nil {
 		return nil, err
@@ -555,9 +693,6 @@ calc AS (
     LEFT JOIN low ON low.offer_id = o.id
     LEFT JOIN usual ON usual.offer_id = o.id
 ),
--- Each size in the store's own currency. One market per currency makes it
--- one row per size; DISTINCT ON keeps the join below from ever doubling an
--- offer, which the upsert would refuse.
 own AS (
     SELECT DISTINCT ON (coffee_id, weight_grams) coffee_id, weight_grams, currency, usual, price_minor
     FROM calc
@@ -611,6 +746,9 @@ SET latest_price = EXCLUDED.latest_price,
 //     'dropped' may show a drop (pricing.Summary.RateOnly).
 //
 // Prices are > 0 by CHECK, so 0 always means "none".
+// Each size in the store's own currency. One market per currency makes it
+// one row per size; DISTINCT ON keeps the join below from ever doubling an
+// offer, which the upsert would refuse.
 func (q *Queries) RefreshOfferSummaries(ctx context.Context) (int64, error) {
 	result, err := q.db.Exec(ctx, refreshOfferSummaries)
 	if err != nil {
@@ -841,134 +979,4 @@ func (q *Queries) UpsertOffer(ctx context.Context, arg UpsertOfferParams) (int64
 	var id int64
 	err := row.Scan(&id)
 	return id, err
-}
-
-const listBrands = `-- name: ListBrands :many
-SELECT r.id, r.slug, r.name, r.kind, r.country,
-       count(DISTINCT c.id) AS coffees,
-       count(DISTINCT c.id) FILTER (WHERE s.usual > s.latest_price AND s.own_price IN ('', 'dropped')) AS drops,
-       count(DISTINCT c.id) FILTER (WHERE s.latest_compare_at IS NOT NULL) AS sales,
-       (array_agg(s.latest_price ORDER BY s.latest_price::numeric / o.weight_grams, o.id))[1] AS best_price,
-       (array_agg(o.weight_grams ORDER BY s.latest_price::numeric / o.weight_grams, o.id))[1] AS best_grams
-FROM roasters r
-JOIN coffees c ON c.roaster_id = r.id
-JOIN offers o ON o.coffee_id = c.id AND o.market = $1 AND o.last_seen_at > now() - interval '48 hours'
-JOIN offer_summaries s ON s.offer_id = o.id
-WHERE r.active AND s.latest_available
-GROUP BY r.id
-ORDER BY drops DESC, coffees DESC, r.name
-`
-
-type ListBrandsRow struct {
-	ID        int64
-	Slug      string
-	Name      string
-	Kind      string
-	Country   *string
-	Coffees   int64
-	Drops     int64
-	Sales     int64
-	BestPrice int64
-	BestGrams int32
-}
-
-// Every active store with something in stock in a market today, with what its
-// card shows: coffees in stock, real drops (the listing's rule, own price
-// included), store sales, and the offer with the lowest price per gram (its
-// price and weight, formatted like a listing row). Most real drops first,
-// then the biggest lists.
-func (q *Queries) ListBrands(ctx context.Context, market string) ([]ListBrandsRow, error) {
-	rows, err := q.db.Query(ctx, listBrands, market)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListBrandsRow
-	for rows.Next() {
-		var i ListBrandsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Slug,
-			&i.Name,
-			&i.Kind,
-			&i.Country,
-			&i.Coffees,
-			&i.Drops,
-			&i.Sales,
-			&i.BestPrice,
-			&i.BestGrams,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const brandBySlug = `-- name: BrandBySlug :one
-SELECT id, slug, name, base_url, kind, country, currency, ships_to
-FROM roasters
-WHERE slug = $1 AND active
-`
-
-type BrandBySlugRow struct {
-	ID       int64
-	Slug     string
-	Name     string
-	BaseUrl  string
-	Kind     string
-	Country  *string
-	Currency *string
-	ShipsTo  []string
-}
-
-// One store for its brand page: what /meta.json told us about it.
-func (q *Queries) BrandBySlug(ctx context.Context, slug string) (BrandBySlugRow, error) {
-	row := q.db.QueryRow(ctx, brandBySlug, slug)
-	var i BrandBySlugRow
-	err := row.Scan(
-		&i.ID,
-		&i.Slug,
-		&i.Name,
-		&i.BaseUrl,
-		&i.Kind,
-		&i.Country,
-		&i.Currency,
-		&i.ShipsTo,
-	)
-	return i, err
-}
-
-const brandMarkets = `-- name: BrandMarkets :many
-SELECT DISTINCT o.market
-FROM offers o
-JOIN coffees c ON c.id = o.coffee_id
-JOIN offer_summaries s ON s.offer_id = o.id
-WHERE c.roaster_id = $1 AND o.last_seen_at > now() - interval '48 hours' AND s.latest_available
-ORDER BY o.market
-`
-
-// The markets where a store has something in stock today: its brand page
-// exists there, so those pages point at each other (hreflang).
-func (q *Queries) BrandMarkets(ctx context.Context, roasterID int64) ([]string, error) {
-	rows, err := q.db.Query(ctx, brandMarkets, roasterID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var market string
-		if err := rows.Scan(&market); err != nil {
-			return nil, err
-		}
-		items = append(items, market)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
