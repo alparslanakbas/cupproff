@@ -40,6 +40,10 @@ var Rules = []Rule{
 	// Intelligentsia Coffee, Awin 35273: approved 2026-11-25 (US; 4% existing
 	// customers, 20% new customers, 25% a new subscriber's first order).
 	{Host: "intelligentsia.com", Link: awin("35273")},
+	// Stumptown Coffee Roasters, Awin 35221: approved 2026-12-07 (US).
+	{Host: "stumptowncoffee.com", Link: awin("35221")},
+	// Rounton Coffee, Awin 28863: approved 2026-12-10 (UK).
+	{Host: "rountoncoffee.co.uk", Link: awin("28863")},
 }
 
 // Links applies the rules, then the fallback.

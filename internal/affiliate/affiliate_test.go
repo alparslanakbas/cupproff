@@ -26,6 +26,25 @@ func TestApprovedStoreGoesThroughAwinWithItsAddress(t *testing.T) {
 	}
 }
 
+// Each approved programme gets its own advertiser id; a wrong one sends the
+// click to another advertiser, which earns nothing.
+func TestEachApprovedStoreUsesItsOwnAdvertiser(t *testing.T) {
+	l := New(Rules, "")
+	for product, advertiser := range map[string]string{
+		"https://stumptowncoffee.com/products/hair-bender": "35221",
+		"https://rountoncoffee.co.uk/products/east-coast":  "28863",
+		"https://intelligentsia.com/products/black-cat":    "35273",
+	} {
+		got, err := url.Parse(l.Apply(product))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if q := got.Query(); got.Host != "www.awin1.com" || q.Get("awinmid") != advertiser || q.Get("ued") != product {
+			t.Errorf("%s -> %s, want Awin advertiser %s", product, got, advertiser)
+		}
+	}
+}
+
 func TestStoresWithoutARuleStayAsTheyAreUnlessThereIsAFallback(t *testing.T) {
 	address := "https://onyxcoffeelab.com/products/geometry?variant=9"
 
