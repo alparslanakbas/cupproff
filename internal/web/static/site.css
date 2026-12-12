@@ -542,6 +542,12 @@ option { background: var(--surface); color: var(--text); }
 
 /* ---- header --------------------------------------------------------------- */
 .topbar { position: sticky; top: 0; z-index: 35; border-bottom: 1px solid var(--line); }
+/* On a phone the header is two rows (~110 px); kept on screen with the tab
+   bar at the bottom it would take a fifth of the screen, so it scrolls away. */
+@media (max-width: 640px) {
+  .topbar { position: relative; }
+  html { scroll-padding-top: 12px; }
+}
 .topbar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 70px; padding: 10px 0; }
 .topbar .logo { gap: 9px; white-space: nowrap; }
 .search { flex: 1 1 11rem; min-width: 0; }
@@ -767,10 +773,23 @@ option { background: var(--surface); color: var(--text); }
 .deal-store .btn-primary:last-child { grid-column: 1 / -1; }
 @media (max-width: 1100px) { .deal-list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 800px) { .deal-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Phones keep two columns, as the list always had: one card per row made a
+   48-offer page three times as long. The row's extra lines (checked time,
+   store type, history link) stay in the page and are hidden here, as before;
+   the small chart stays, it is the price evidence. */
 @media (max-width: 515px) {
-  .deal-list { grid-template-columns: minmax(0, 1fr); }
-  .deal-row { padding: 12px; }
-  .deal-img { height: clamp(128px, 40vw, 212px); }
+  .deal-list { gap: 10px; }
+  .deal-row { padding: 8px; gap: 8px; border-radius: 14px; }
+  .deal-img { height: clamp(100px, 30vw, 150px); }
+  .deal-img img { padding: 6px; }
+  .deal-details, .deal-price, .deal-chart, .deal-store { margin-inline: 2px; }
+  .deal-title h3 { font-size: 14px; letter-spacing: -.02em; }
+  .deal-meta, .store-name, .store-type, .deal-chart .history-link { display: none; }
+  .deal-row .badge { font-size: 10px; padding: 3px 6px; }
+  .amount { font-size: 1.3rem; }
+  .deal-chart .spark { height: 28px; }
+  .deal-store { grid-template-columns: minmax(0, 1fr); gap: 6px; padding-top: 8px; }
+  .deal-store .btn { min-height: 36px; font-size: 12px; }
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .deal-row:hover { transform: translateY(-3px); border-color: var(--deal-line, var(--line-strong)); box-shadow: var(--shadow-md); }
@@ -809,13 +828,8 @@ a.pager-btn:hover, .pager-btn.current { border-color: var(--accent); color: var(
 .card.empty .btn { margin-top: 8px; }
 
 /* ---- questions --------------------------------------------------------------- */
-.home-explainer { display: grid; gap: 24px; align-items: start; margin-top: clamp(36px, 6vw, 78px); }
-.how-summary { padding: clamp(18px, 3vw, 32px); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-2); }
-.how-summary > .ic { width: 30px; height: 30px; color: var(--accent); }
-.how-summary h2 { margin-top: 10px; font-size: clamp(22px, 3vw, 34px); line-height: 1.15; }
-.how-summary p { margin: 10px 0 15px; color: var(--muted); }
-.how-summary .btn { white-space: normal; }
-@media (min-width: 750px) { .home-explainer { grid-template-columns: minmax(0, .75fr) minmax(0, 1.25fr); } }
+.faq { max-width: 768px; margin: 56px auto 0; }
+@media (max-width: 640px) { .faq { margin-top: 44px; } }
 .section-center { text-align: center; }
 .faq .section-center { text-align: left; }
 .section-center h2 { margin-top: 4px; font-size: clamp(1.55rem, 2.2vw, 2.2rem); line-height: 1.08; letter-spacing: -.035em; }

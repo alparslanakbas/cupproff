@@ -532,18 +532,7 @@ templ Home(p Page, l Listing) {
 		@dealsSection(l.Deals)
 		@installCard()
 		@guidesTeaser()
-		<div class="home-explainer">
-			<section class="how-summary">
-				@icon("shield")
-				<h2>{ tr(ctx, "info.how-it-works.title") }</h2>
-				<p>{ tr(ctx, "info.how-it-works.desc") }</p>
-				<a class="btn btn-ghost" href={ templ.SafeURL(lp(ctx, "/how-it-works")) }>
-					{ tr(ctx, "footer.how_it_works") }
-					@icon("arrow-right")
-				</a>
-			</section>
-			@faq()
-		</div>
+		@faq()
 	}
 }
 
