@@ -17,8 +17,8 @@ type Page struct {
 	JSONLD      string // already marshalled with HTML escaping
 	NoIndex     bool
 	Nav         []NavLink   // the header's menu
-	Languages []LangLink // the same page in the market's other languages
-	MarketBase string // the market's pages in the page's language: "/de-eu/"
+	Languages   []LangLink  // the same page in the market's other languages
+	MarketBase  string      // the market's pages in the page's language: "/de-eu/"
 	Regions     []NavLink   // the same page in the other markets, when it exists there
 	MarketNote  string      // what a buyer must know about this market's prices
 	Strip       []StripItem // the category strip under the band, on the lists
@@ -159,25 +159,41 @@ templ Layout(p Page, hero templ.Component) {
 					</div>
 				</div>
 			</div>
-			// The brand band: the header and the page's heading, dark in both
-			// themes as on the sister sites.
-			<div class="hero-zone">
-				<header class="topbar">
-					<div class="wrap topbar-row">
-						<a class="logo" href="/">
-							@logoMark()
-							<span>CoffeeProof</span>
-						</a>
-						<form class="search" role="search" method="get" action={ templ.SafeURL(searchAction(p)) }>
-							<label>
-								<span class="sr-only">{ tr(ctx, "search.placeholder") }</span>
-								@icon("search")
-								<input type="search" name="q" value={ p.Query } maxlength="80" placeholder={ tr(ctx, "search.placeholder") }/>
-							</label>
-						</form>
-						if len(p.Nav) > 0 {
-							<nav class="mainnav" aria-label={ tr(ctx, "nav.main") }>
-								for _, n := range p.Nav {
+			<header class="topbar">
+				<div class="wrap topbar-row">
+					<a class="logo" href="/">
+						@logoMark()
+						<span>CoffeeProof</span>
+					</a>
+					<form class="search" role="search" method="get" action={ templ.SafeURL(searchAction(p)) }>
+						<label>
+							<span class="sr-only">{ tr(ctx, "search.placeholder") }</span>
+							@icon("search")
+							<input type="search" name="q" value={ p.Query } maxlength="80" placeholder={ tr(ctx, "search.placeholder") }/>
+						</label>
+					</form>
+					if len(p.Nav) > 0 {
+						@headerNav(p.Nav, "mainnav")
+						<details class="region compact-nav">
+							<summary aria-label={ tr(ctx, "nav.main") }>
+								@icon("menu")
+							</summary>
+							@headerNav(p.Nav, "region-menu")
+						</details>
+					}
+					<a class="hdr-btn quiz-btn" href={ templ.SafeURL(lp(ctx, "/which-coffee")) }>
+						@icon("compass")
+						<span>{ tr(ctx, "nav.quiz") }</span>
+					</a>
+					if len(p.Regions) > 0 {
+						<details class="region">
+							<summary>
+								@icon("globe")
+								<span>{ currentRegion(ctx, p.Regions) }</span>
+								@icon("caret-down")
+							</summary>
+							<nav class="region-menu" aria-label={ tr(ctx, "nav.region") }>
+								for _, n := range p.Regions {
 									if n.Current {
 										<a href={ templ.SafeURL(n.URL) } aria-current="page">{ n.Name }</a>
 									} else {
@@ -185,78 +201,58 @@ templ Layout(p Page, hero templ.Component) {
 									}
 								}
 							</nav>
-						}
-						<a class="hdr-btn quiz-btn" href={ templ.SafeURL(lp(ctx, "/which-coffee")) }>
-							@icon("compass")
-							<span>{ tr(ctx, "nav.quiz") }</span>
-						</a>
-						if len(p.Regions) > 0 {
-							<details class="region">
-								<summary>
-									@icon("globe")
-									<span>{ currentRegion(ctx, p.Regions) }</span>
-									@icon("caret-down")
-								</summary>
-								<nav class="region-menu" aria-label={ tr(ctx, "nav.region") }>
-									for _, n := range p.Regions {
-										if n.Current {
-											<a href={ templ.SafeURL(n.URL) } aria-current="page">{ n.Name }</a>
-										} else {
-											<a href={ templ.SafeURL(n.URL) }>{ n.Name }</a>
-										}
+						</details>
+					}
+					if len(p.Languages) > 1 {
+						<details class="region lang">
+							<summary aria-label={ tr(ctx, "nav.language") + ": " + currentName(p.Languages) }>
+								@flag(currentLang(p.Languages))
+							</summary>
+							<nav class="region-menu" aria-label={ tr(ctx, "nav.language") }>
+								for _, l := range p.Languages {
+									if l.Current {
+										<a class="lang-link" href={ templ.SafeURL(l.URL) } hreflang={ l.Lang } lang={ l.Lang } aria-current="page">
+											@flag(l.Lang)
+											<span>{ l.Name }</span>
+										</a>
+									} else {
+										<a class="lang-link" href={ templ.SafeURL(l.URL) } hreflang={ l.Lang } lang={ l.Lang }>
+											@flag(l.Lang)
+											<span>{ l.Name }</span>
+										</a>
 									}
-								</nav>
-							</details>
-						}
-						if len(p.Languages) > 1 {
-							<details class="region lang">
-								<summary aria-label={ tr(ctx, "nav.language") + ": " + currentName(p.Languages) }>
-									@flag(currentLang(p.Languages))
-								</summary>
-								<nav class="region-menu" aria-label={ tr(ctx, "nav.language") }>
-									for _, l := range p.Languages {
-										if l.Current {
-											<a class="lang-link" href={ templ.SafeURL(l.URL) } hreflang={ l.Lang } lang={ l.Lang } aria-current="page">
-												@flag(l.Lang)
-												<span>{ l.Name }</span>
-											</a>
-										} else {
-											<a class="lang-link" href={ templ.SafeURL(l.URL) } hreflang={ l.Lang } lang={ l.Lang }>
-												@flag(l.Lang)
-												<span>{ l.Name }</span>
-											</a>
-										}
-									}
-								</nav>
-							</details>
-						}
-						<a class="hdr-btn watch-btn" href={ templ.SafeURL(lp(ctx, "/watchlist")) }>
-							@icon("bookmark")
-							<span>{ tr(ctx, "nav.watchlist") }</span>
-							if p.Watching > 0 {
-								<b class="count-pill">{ fmt.Sprint(p.Watching) }</b>
-							}
-						</a>
-						if len(p.Themes) > 0 {
-							<nav class="theme" aria-label={ tr(ctx, "nav.theme") }>
-								for _, t := range p.Themes {
-									<a
-										href={ templ.SafeURL(t.URL) }
-										rel="nofollow"
-										title={ themeTitle(ctx, t.Name) }
-										class={ "theme-" + t.Name }
-										if t.Current {
-											aria-current="true"
-										}
-									>
-										@icon(themeIcon(t.Name))
-										<span class="sr-only">{ themeTitle(ctx, t.Name) }</span>
-									</a>
 								}
 							</nav>
+						</details>
+					}
+					<a class="hdr-btn watch-btn" href={ templ.SafeURL(lp(ctx, "/watchlist")) }>
+						@icon("bookmark")
+						<span>{ tr(ctx, "nav.watchlist") }</span>
+						if p.Watching > 0 {
+							<b class="count-pill">{ fmt.Sprint(p.Watching) }</b>
 						}
-					</div>
-				</header>
+					</a>
+					if len(p.Themes) > 0 {
+						<nav class="theme" aria-label={ tr(ctx, "nav.theme") }>
+							for _, t := range p.Themes {
+								<a
+									href={ templ.SafeURL(t.URL) }
+									rel="nofollow"
+									title={ themeTitle(ctx, t.Name) }
+									class={ "theme-" + t.Name }
+									if t.Current {
+										aria-current="true"
+									}
+								>
+									@icon(themeIcon(t.Name))
+									<span class="sr-only">{ themeTitle(ctx, t.Name) }</span>
+								</a>
+							}
+						</nav>
+					}
+				</div>
+			</header>
+			<div class="hero-zone">
 				@hero
 			</div>
 			if len(p.Strip) > 0 {
@@ -360,6 +356,19 @@ templ Layout(p Page, hero templ.Component) {
 	</html>
 }
 
+templ headerNav(links []NavLink, className string) {
+	<nav class={ className } aria-label={ tr(ctx, "nav.main") }>
+		for _, n := range links {
+			<a
+				href={ templ.SafeURL(n.URL) }
+				if n.Current {
+					aria-current="page"
+				}
+			>{ n.Name }</a>
+		}
+	</nav>
+}
+
 // categoryStrip is the sister sites' strip of round icons under the band.
 templ categoryStrip(items []StripItem) {
 	<nav class="cat-strip" aria-label={ tr(ctx, "nav.categories") }>
@@ -400,6 +409,8 @@ templ iconGlobe() {
 // text). Unknown names draw nothing.
 templ icon(name string) {
 	switch name {
+		case "menu":
+			<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
 		case "search":
 			<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="M16 16l4.5 4.5"></path></svg>
 		case "compass":

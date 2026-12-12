@@ -199,13 +199,14 @@ templ dealBadge(c Card) {
 	}
 }
 
-// productRow is the sister sites' product row: image, name, price, chart,
-// store.
+// productRow renders the offer and its price evidence together.
 templ productRow(c Card, labels Labels) {
-	<article class="deal-row">
+	<article class={ "deal-row", templ.KV("has-drop", c.RealDrop > 0 || c.LowestIn30 || c.LowestSince != ""), templ.KV("has-sale", c.RealDrop == 0 && !c.LowestIn30 && c.LowestSince == "" && c.StorePercent > 0) }>
 		<a class="deal-img" href={ templ.SafeURL(c.URL) } tabindex="-1" aria-hidden="true">
 			if c.ImageURL != "" {
 				<img src={ c.ImageURL } alt="" width="240" height="240" loading="lazy" decoding="async"/>
+			} else {
+				@icon("cup")
 			}
 			<span class="img-brand">{ c.Roaster }</span>
 		</a>
@@ -232,17 +233,6 @@ templ productRow(c Card, labels Labels) {
 				</span>
 				if c.Checked != "" {
 					<span>{ c.Checked }</span>
-				}
-				if c.CompareURL != "" {
-					<a href={ templ.SafeURL(c.CompareURL) } rel="nofollow">
-						if c.Compared {
-							@icon("check")
-							{ tr(ctx, "card.added_compare") }
-						} else {
-							@icon("scales")
-							{ tr(ctx, "card.compare") }
-						}
-					</a>
 				}
 			</div>
 		</div>
@@ -278,7 +268,14 @@ templ productRow(c Card, labels Labels) {
 				@icon("external")
 			</a>
 			if c.CompareURL != "" {
-				<a class="btn btn-ghost btn-small" href={ templ.SafeURL(c.CompareURL) } rel="nofollow">
+				<a
+					class="btn btn-ghost btn-small"
+					href={ templ.SafeURL(c.CompareURL) }
+					rel="nofollow"
+					if c.Compared {
+						aria-label={ tr(ctx, "card.added_compare") }
+					}
+				>
 					if c.Compared {
 						@icon("check")
 						{ tr(ctx, "card.added") }
@@ -302,8 +299,8 @@ templ dealList(cards []Card, labels Labels, label string) {
 }
 
 // heroBand is the band's left column and today's top deal.
-templ heroBand(h Hero) {
-	<section class="wrap hero-grid">
+templ heroBand(h Hero, home bool) {
+	<section class={ "wrap hero-grid", templ.KV("hero-home", home) }>
 		<div class="hero-text">
 			if len(h.Crumbs) > 0 {
 				@crumbs(h.Crumbs)
@@ -350,14 +347,26 @@ templ crumbs(links []NavLink) {
 
 // featuredDeal is the band's "Today's top deal" card.
 templ featuredDeal(c Card, chart string, labels Labels) {
-	<article class="featured">
+	<article class={ "featured", templ.KV("has-drop", c.RealDrop > 0), templ.KV("has-sale", c.RealDrop == 0 && c.StorePercent > 0) }>
+		<div class="featured-heading">
+			<span class="kicker">
+				@icon("bolt")
+				{ tr(ctx, "top.kicker") }
+			</span>
+			if c.RealDrop > 0 {
+				<span class="featured-discount">{ fmt.Sprintf("−%d%%", c.RealDrop) }</span>
+			} else if c.StorePercent > 0 {
+				<span class="featured-discount">{ fmt.Sprintf("−%d%%", c.StorePercent) }</span>
+			}
+		</div>
 		<a class="featured-img" href={ templ.SafeURL(c.URL) } tabindex="-1" aria-hidden="true">
 			if c.ImageURL != "" {
 				<img src={ c.ImageURL } alt="" width="240" height="240" decoding="async"/>
+			} else {
+				@icon("cup")
 			}
 		</a>
 		<a class="featured-info" href={ templ.SafeURL(c.URL) }>
-			<span class="kicker">{ tr(ctx, "top.kicker") }</span>
 			<h2>{ c.Title }</h2>
 			<p class="featured-meta">{ c.Roaster } · { c.Size }</p>
 			<p class="checked">
@@ -370,12 +379,14 @@ templ featuredDeal(c Card, chart string, labels Labels) {
 				<span class="badge badge-green">{ tr(ctx, "deal.lowest_since", "date", c.LowestSince) }</span>
 			} else if c.LowestIn30 {
 				<span class="badge badge-green">{ tr(ctx, "deal.lowest_30") }</span>
+			} else if c.RealDrop > 0 {
+				<span class="badge badge-green">{ tr(ctx, "deal.real_drop", "pct", fmt.Sprint(c.RealDrop)) }</span>
 			}
 			<div class="featured-amount">{ c.Price }</div>
 			if c.Saved != "" {
-				<div class="save-row"><span class="save-pill">{ fmt.Sprintf("%d%%", c.RealDrop) }</span><span>{ tr(ctx, "deal.you_save", "amount", c.Saved) }</span></div>
+				<div class="save-row"><s>{ c.Usual }</s><span>{ tr(ctx, "deal.you_save", "amount", c.Saved) }</span></div>
 			} else if c.StorePercent > 0 {
-				<div class="save-row"><span class="badge badge-amber">{ tr(ctx, "deal.store_sale_top", "pct", fmt.Sprint(c.StorePercent)) }</span></div>
+				<div class="save-row"><s>{ c.StoreWas }</s><span class="badge badge-amber">{ tr(ctx, "deal.store_sale_top", "pct", fmt.Sprint(c.StorePercent)) }</span></div>
 			}
 		</div>
 		<div class="featured-chart">
@@ -419,6 +430,11 @@ templ dealsSection(d Deals) {
 				if d.Query != "" {
 					<input type="hidden" name="q" value={ d.Query }/>
 				}
+				if len(d.Roasters) > 0 {
+					@selectBox("roaster", tr(ctx, "list.by_store"), d.Roasters)
+				}
+				@selectBox("cat", tr(ctx, "list.by_category"), d.Categories)
+				@selectBox("sort", tr(ctx, "list.sort"), d.Sorts)
 				<button class="btn btn-ghost" type="submit">
 					@icon("funnel")
 					{ tr(ctx, "list.filter") }
@@ -426,11 +442,6 @@ templ dealsSection(d Deals) {
 				if d.ClearURL != "" {
 					<a class="btn btn-ghost" href={ templ.SafeURL(d.ClearURL) }>{ tr(ctx, "list.clear_filters") }</a>
 				}
-				if len(d.Roasters) > 0 {
-					@selectBox("roaster", tr(ctx, "list.by_store"), d.Roasters)
-				}
-				@selectBox("cat", tr(ctx, "list.by_category"), d.Categories)
-				@selectBox("sort", tr(ctx, "list.sort"), d.Sorts)
 			</div>
 		</form>
 		if len(d.Chips) > 0 {
@@ -517,17 +528,28 @@ templ pagerNav(p Pager) {
 // Home is the sister sites' home page: the band, the strip, the US list,
 // the guides and the questions.
 templ Home(p Page, l Listing) {
-	@Layout(p, heroBand(l.Hero)) {
+	@Layout(p, heroBand(l.Hero, true)) {
 		@dealsSection(l.Deals)
 		@installCard()
 		@guidesTeaser()
-		@faq()
+		<div class="home-explainer">
+			<section class="how-summary">
+				@icon("shield")
+				<h2>{ tr(ctx, "info.how-it-works.title") }</h2>
+				<p>{ tr(ctx, "info.how-it-works.desc") }</p>
+				<a class="btn btn-ghost" href={ templ.SafeURL(lp(ctx, "/how-it-works")) }>
+					{ tr(ctx, "footer.how_it_works") }
+					@icon("arrow-right")
+				</a>
+			</section>
+			@faq()
+		</div>
 	}
 }
 
 // MarketHome is a market's list of one section, or of one category.
 templ MarketHome(p Page, l Listing) {
-	@Layout(p, heroBand(l.Hero)) {
+	@Layout(p, heroBand(l.Hero, false)) {
 		@dealsSection(l.Deals)
 		@installCard()
 	}
@@ -622,6 +644,8 @@ templ CoffeePage(p Page, c Coffee) {
 					<span class="sheet-img">
 						if c.ImageURL != "" {
 							<img src={ c.ImageURL } alt={ c.Title } width="240" height="240"/>
+						} else {
+							@icon("cup")
 						}
 					</span>
 					<div class="sheet-title">
@@ -735,65 +759,71 @@ templ sizeSheet(c Coffee, i int) {
 				<span>{ tr(ctx, "product.current") }</span>
 			</div>
 		</div>
-		if s.Big != "" {
-			<div class="sheet-chart">
-				@templ.Raw(s.Big)
+		<div class="sheet-analysis">
+			<div class="sheet-history">
+				if s.Big != "" {
+					<div class="sheet-chart">
+						@templ.Raw(s.Big)
+					</div>
+				} else {
+					<p class="nochart">{ tr(ctx, "product.no_chart") }</p>
+				}
+				<div class="sheet-stats">
+					<div><span>{ tr(ctx, "product.period_low") }</span><b>{ orDash(s.Low) }</b></div>
+					<div class="current"><span>{ tr(ctx, "product.current") }</span><b>{ s.Price }</b></div>
+					<div><span>{ tr(ctx, "product.period_high") }</span><b>{ orDash(s.High) }</b></div>
+				</div>
+				<div class={ verdictClass(s) }>
+					<p class="verdict-title">{ verdictTitle(ctx, s) }</p>
+					<p>{ s.Reading }</p>
+				</div>
 			</div>
-		} else {
-			<p class="nochart">{ tr(ctx, "product.no_chart") }</p>
-		}
-		<div class="sheet-stats">
-			<div><span>{ tr(ctx, "product.period_low") }</span><b>{ orDash(s.Low) }</b></div>
-			<div class="current"><span>{ tr(ctx, "product.current") }</span><b>{ s.Price }</b></div>
-			<div><span>{ tr(ctx, "product.period_high") }</span><b>{ orDash(s.High) }</b></div>
+			<div class="sheet-measurements">
+				<h3>{ tr(ctx, "product.measured") }</h3>
+				<dl class="measured">
+					<div>
+						<dt>{ tr(ctx, "product.usual") }</dt>
+						if s.Usual != "" {
+							<dd>{ s.Usual } <span>{ tr(ctx, "product.usual_rule") }</span></dd>
+						} else {
+							<dd>{ tr(ctx, "product.not_enough") }</dd>
+						}
+					</div>
+					<div><dt>{ tr(ctx, "product.since") }</dt><dd>{ orDash(s.Since) }</dd></div>
+					<div><dt>{ tr(ctx, "product.low30") }</dt><dd>{ orDash(s.Low30) }</dd></div>
+					if s.Against != "" {
+						<div><dt>{ tr(ctx, "product.against") }</dt><dd>{ s.Against } <span>{ s.AgainstNote }</span></dd></div>
+					}
+					<div>
+						<dt>{ tr(ctx, "product.store_shows") }</dt>
+						if s.StoreWas != "" {
+							<dd>{ tr(ctx, "product.was", "price", s.StoreWas) } <span>{ tr(ctx, "product.store_claim") }</span></dd>
+						} else {
+							<dd>{ tr(ctx, "product.no_sale") }</dd>
+						}
+					</div>
+					if s.PerUnit != "" {
+						<div><dt>{ c.Labels.Unit }</dt><dd>{ s.PerUnit }</dd></div>
+					}
+					<div>
+						<dt>{ tr(ctx, "product.stock") }</dt>
+						if s.Available {
+							<dd>{ tr(ctx, "product.in_stock") }</dd>
+						} else {
+							<dd>{ tr(ctx, "product.out_of_stock") }</dd>
+						}
+					</div>
+				</dl>
+				<a class="btn btn-primary btn-block" href={ templ.SafeURL(s.BuyURL) } rel={ storeRel(s.Affiliate) }>
+					{ c.Labels.Buy }
+					@icon("external")
+				</a>
+				<p class="sheet-note">{ tr(ctx, "product.sheet_note", "date", c.Checked, "store_note", c.Labels.StoreNote) }</p>
+				if s.Affiliate {
+					<p class="sheet-note">{ tr(ctx, "affiliate.note") }</p>
+				}
+			</div>
 		</div>
-		<div class={ verdictClass(s) }>
-			<p class="verdict-title">{ verdictTitle(ctx, s) }</p>
-			<p>{ s.Reading }</p>
-		</div>
-		<h3>{ tr(ctx, "product.measured") }</h3>
-		<dl class="measured">
-			<div>
-				<dt>{ tr(ctx, "product.usual") }</dt>
-				if s.Usual != "" {
-					<dd>{ s.Usual } <span>{ tr(ctx, "product.usual_rule") }</span></dd>
-				} else {
-					<dd>{ tr(ctx, "product.not_enough") }</dd>
-				}
-			</div>
-			<div><dt>{ tr(ctx, "product.since") }</dt><dd>{ orDash(s.Since) }</dd></div>
-			<div><dt>{ tr(ctx, "product.low30") }</dt><dd>{ orDash(s.Low30) }</dd></div>
-			if s.Against != "" {
-				<div><dt>{ tr(ctx, "product.against") }</dt><dd>{ s.Against } <span>{ s.AgainstNote }</span></dd></div>
-			}
-			<div>
-				<dt>{ tr(ctx, "product.store_shows") }</dt>
-				if s.StoreWas != "" {
-					<dd>{ tr(ctx, "product.was", "price", s.StoreWas) } <span>{ tr(ctx, "product.store_claim") }</span></dd>
-				} else {
-					<dd>{ tr(ctx, "product.no_sale") }</dd>
-				}
-			</div>
-			if s.PerUnit != "" {
-				<div><dt>{ c.Labels.Unit }</dt><dd>{ s.PerUnit }</dd></div>
-			}
-			<div>
-				<dt>{ tr(ctx, "product.stock") }</dt>
-				if s.Available {
-					<dd>{ tr(ctx, "product.in_stock") }</dd>
-				} else {
-					<dd>{ tr(ctx, "product.out_of_stock") }</dd>
-				}
-			</div>
-		</dl>
-		<a class="btn btn-primary btn-block" href={ templ.SafeURL(s.BuyURL) } rel={ storeRel(s.Affiliate) }>
-			{ c.Labels.Buy }
-			@icon("external")
-		</a>
-		<p class="sheet-note">{ tr(ctx, "product.sheet_note", "date", c.Checked, "store_note", c.Labels.StoreNote) }</p>
-		if s.Affiliate {
-			<p class="sheet-note">{ tr(ctx, "affiliate.note") }</p>
-		}
 	</section>
 }
 

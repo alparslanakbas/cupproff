@@ -33,16 +33,16 @@ func sparkline(points []pricePoint, now time.Time, width, height int, label stri
 		width, height, width, height, escapeAttr(label), d)
 }
 
-// sparkArea is sparkline with the area under the line tinted, as the
-// sister sites draw their small charts; the same "" rule.
+// sparkArea fills the available card width and tints the area under the line.
+// Like sparkline, it returns an empty string with fewer than two readings.
 func sparkArea(points []pricePoint, now time.Time, width, height int, label string) string {
 	d, x0, ok := stepPath(points, now, width, height)
 	if !ok {
 		return ""
 	}
-	return fmt.Sprintf(`<svg class="spark spark-area" viewBox="0 0 %d %d" width="%d" height="%d" role="img" aria-label="%s">`+
+	return fmt.Sprintf(`<svg class="spark spark-area" viewBox="0 0 %d %d" width="%d" height="%d" preserveAspectRatio="none" role="img" aria-label="%s">`+
 		`<path d="%s V%d H%.1f Z" fill="currentColor" fill-opacity=".13" stroke="none"/>`+
-		`<path d="%s" fill="none" stroke="currentColor" stroke-width="2"/></svg>`,
+		`<path d="%s" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`,
 		width, height, width, height, escapeAttr(label), d, height, x0, d)
 }
 
